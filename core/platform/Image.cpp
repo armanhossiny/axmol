@@ -42,7 +42,6 @@ THE SOFTWARE.
 #define STBI_NO_PIC
 #define STBI_NO_PNM
 #define STBI_NO_HDR
-#define STBI_NO_TGA
 #define STB_IMAGE_IMPLEMENTATION
 #if AX_TARGET_PLATFORM == AX_PLATFORM_IOS
 #    define STBI_NO_THREAD_LOCALS
@@ -109,7 +108,6 @@ struct dirent* readdir$INODE64(DIR* dir)
 #include "base/s3tc.h"
 #include "base/atitc.h"
 #include "base/pvr.h"
-#include "base/TGAlib.h"
 
 #include "base/etc1.h"
 #include "base/etc2.h"
@@ -755,19 +753,11 @@ bool Image::initWithImageData(uint8_t* data, ssize_t dataLen, bool ownData)
             break;
         default:
         {
-            // load and detect image format
-            tImageTGA* tgaData = tgaLoadBuffer(unpackedData, static_cast<int32_t>(unpackedLen));
-
-            if (tgaData != nullptr && tgaData->status == TGA_OK)
-            {
-                ret = initWithTGAData(tgaData);
-            }
-            else
+            ret = initWithTgaData(unpackedData, unpackedLen);
+            if (!ret)
             {
                 AXLOGW("unsupported image format!");
             }
-
-            free(tgaData);
             break;
         }
         }
@@ -1471,80 +1461,45 @@ bool Image::initWithWebpData(uint8_t* data, ssize_t dataLen)
 #endif  // AX_USE_WEBP
 }
 
-bool Image::initWithTGAData(tImageTGA* tgaData)
+bool Image::initWithTgaData(uint8_t* data, ssize_t dataLen)
 {
-    bool ret = false;
+    if (!data || dataLen <= 0 || dataLen > INT_MAX)
+        return false;
 
-    do
+    int channels = 0;
+    _data        = stbi_load_from_memory(data, static_cast<int>(dataLen), &_width, &_height, &channels, 0);
+    if (!_data)
+        return false;
+
+    switch (channels)
     {
-        AX_BREAK_IF(tgaData == nullptr);
-
-        // tgaLoadBuffer only support type 2, 3, 10
-        if (2 == tgaData->type || 10 == tgaData->type)
-        {
-            // true color
-            // unsupported RGB555
-            if (tgaData->pixelDepth == 16)
-            {
-                _pixelFormat = backend::PixelFormat::RGB5A1;
-            }
-            else if (tgaData->pixelDepth == 24)
-            {
-                _pixelFormat = backend::PixelFormat::RGB8;
-            }
-            else if (tgaData->pixelDepth == 32)
-            {
-                _pixelFormat = backend::PixelFormat::RGBA8;
-            }
-            else
-            {
-                AXLOGW("Image WARNING: unsupported true color tga data pixel format. FILE: {}", _filePath);
-                break;
-            }
-        }
-        else if (3 == tgaData->type)
-        {
-            // gray
-            if (8 == tgaData->pixelDepth)
-            {
-                _pixelFormat = backend::PixelFormat::R8;
-            }
-            else
-            {
-                // actually this won't happen, if it happens, maybe the image file is not a tga
-                AXLOGW("Image WARNING: unsupported gray tga data pixel format. FILE: {}", _filePath);
-                break;
-            }
-        }
-
-        _width    = tgaData->width;
-        _height   = tgaData->height;
-        _data     = tgaData->imageData;
-        _dataLen  = _width * _height * tgaData->pixelDepth / 8;
-        _fileType = Format::TGA;
-
-        ret = true;
-
-    } while (false);
-
-    if (ret)
-    {
-        if (FileUtils::getPathExtension(_filePath) != ".tga")
-        {
-            AXLOGW("Image WARNING: the image file suffix is not tga, but parsed as a tga image file. FILE: {}",
-                  _filePath);
-        }
-    }
-    else
-    {
-        if (tgaData && tgaData->imageData != nullptr)
-        {
-            free(tgaData->imageData);
-            _data = nullptr;
-        }
+    case 1:
+        _pixelFormat = backend::PixelFormat::R8;
+        break;
+    case 2:
+        _pixelFormat = backend::PixelFormat::RG8;
+        break;
+    case 3:
+        _pixelFormat = backend::PixelFormat::RGB8;
+        break;
+    case 4:
+        _pixelFormat = backend::PixelFormat::RGBA8;
+        break;
+    default:
+        stbi_image_free(_data);
+        _data = nullptr;
+        return false;
     }
 
-    return ret;
+    _dataLen  = static_cast<ssize_t>(_width) * _height * channels;
+    _fileType = Format::TGA;
+
+    if (!_filePath.empty() && FileUtils::getPathExtension(_filePath) != ".tga")
+    {
+        AXLOGW("Image WARNING: the image file suffix is not tga, but parsed as a tga image file. FILE: {}", _filePath);
+    }
+
+    return true;
 }
 
 bool Image::initWithPVRv2Data(uint8_t* data, ssize_t dataLen, bool ownData)
@@ -1623,8 +1578,9 @@ bool Image::initWithPVRv2Data(uint8_t* data, ssize_t dataLen, bool ownData)
     // Get ptr to where data starts..
     int dataLength = AX_SWAP_INT32_LITTLE_TO_HOST(header->dataLength);
 
-    // Calculate the data size for each texture level and respect the minimum number of blocks
-    while (dataOffset < dataLength)
+    // Calculate the data size for each texture level and respect the minimum number of blocks.
+    // _numberOfMipmaps indexes the fixed _mipmaps[MIPMAP_MAX] array, so it must be capped.
+    while (dataOffset < dataLength && _numberOfMipmaps < MIPMAP_MAX)
     {
         switch (formatFlags)
         {
@@ -1786,8 +1742,13 @@ bool Image::initWithPVRv3Data(uint8_t* data, ssize_t dataLen, bool ownData)
     int blockSize = 0, widthBlocks = 0, heightBlocks = 0;
 
     _numberOfMipmaps = header->numberOfMipmaps;
-    AXASSERT(_numberOfMipmaps < MIPMAP_MAX,
-             "Image: Maximum number of mimpaps reached. Increase the AX_MIPMAP_MAX value");
+    // AXASSERT compiles out in release (NDEBUG) builds, so the count must be checked
+    // at runtime to avoid writing past the fixed _mipmaps[MIPMAP_MAX] array.
+    if (_numberOfMipmaps < 0 || _numberOfMipmaps >= MIPMAP_MAX)
+    {
+        AXLOGW("axmol: WARNING: pvr file reports too many mipmaps");
+        return false;
+    }
 
     for (int i = 0; i < _numberOfMipmaps; i++)
     {
@@ -2227,6 +2188,9 @@ bool Image::initWithS3TCData(uint8_t* data, ssize_t dataLen, bool ownData)
 
     /* load the .dds file */
 
+    if (dataLen < static_cast<ssize_t>(sizeof(S3TCTexHeader)))
+        return false;
+
     S3TCTexHeader* header = (S3TCTexHeader*)data;
     _width                = header->ddsd.width;
     _height               = header->ddsd.height;
@@ -2234,6 +2198,11 @@ bool Image::initWithS3TCData(uint8_t* data, ssize_t dataLen, bool ownData)
         1,
         header->ddsd.DUMMYUNIONNAMEN2
             .mipMapCount);  // if dds header reports 0 mipmaps, set to 1 to force correct software decoding (if needed).
+
+    // mipMapCount comes straight from the file; clamp against the fixed-size
+    // _mipmaps[MIPMAP_MAX] array to avoid an out-of-bounds write (CWE-787/CWE-129).
+    if (_numberOfMipmaps > MIPMAP_MAX)
+        return false;
     _dataLen      = 0;
     int blockSize = (FOURCC_DXT1 == header->ddsd.DUMMYUNIONNAMEN4.ddpfPixelFormat.fourCC) ? 8 : 16;
 
@@ -2349,10 +2318,18 @@ bool Image::initWithS3TCData(uint8_t* data, ssize_t dataLen, bool ownData)
 bool Image::initWithATITCData(uint8_t* data, ssize_t dataLen, bool ownData)
 {
     /* load the .ktx file */
+    if (dataLen < static_cast<ssize_t>(KTX_V1_HEADER_SIZE))
+        return false;
+
     KTXv1Header* header = (KTXv1Header*)data;
     _width              = header->pixelWidth;
     _height             = header->pixelHeight;
     _numberOfMipmaps    = header->numberOfMipmapLevels;
+
+    // numberOfMipmapLevels comes straight from the file; clamp against the
+    // fixed-size _mipmaps[MIPMAP_MAX] array to avoid an out-of-bounds write.
+    if (_numberOfMipmaps < 0 || _numberOfMipmaps > MIPMAP_MAX)
+        return false;
 
     int blockSize = 0;
     switch (header->glInternalFormat)

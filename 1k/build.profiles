@@ -26,8 +26,11 @@ nuget=5.5.1.*
 # The visual studio version, @axmol-cmdline @verify
 vs=17.0+
 
-# as stable and latest as possible, @axmol-cmdline @genbindings.ps1
-llvm=19.0.0~19.1.7+
+# as stable and latest as possible, @axmol-cmdline
+llvm=22.1.8
+
+# as stable as possibile, @genbindings
+llvm-tools=19.1.7
 
 # --- endregion
 
@@ -37,7 +40,7 @@ llvm=19.0.0~19.1.7+
 jdk=17.0.10~17.0.17+
 
 # The android cmdline-tools aka sdkmanager, as stable as possible
-cmdlinetools=19.0
+cmdlinetools=22.0
 
 # The android ndk version
 # as stable as possible @setup.ps1 @gradle @axmol-cmdline
@@ -46,7 +49,7 @@ cmdlinetools=19.0
 # - https://developer.android.google.cn/about/versions/15/behavior-changes-all?hl=zh-cn#16-kb
 # In China Mainland, please download from https://pan.baidu.com/s/1neJydxOGTT7aCQvLLwbicw?pwd=qqiq
 # to $AX_ROOT/cache/, then run `setup.ps1 -p android`
-ndk=r23d
+ndk=r27d
 
 # The android target sdk version, @gradle
 # as latest as possible
@@ -54,29 +57,29 @@ target_sdk=36
 
 # The android min sdk version, @gradle
 # as min as possible
-min_sdk=17
+min_sdk=21
 
 # The gradle version, @setup.ps1
 # as latest as possible
-gradle=9.2.1
+gradle=9.7.1
 
 # The android gradle plugin, @setup.ps1
 # as stable as possible, match with build-tools,android-studio
-agp=8.11.1
+agp=9.3.2
 
 # The android build-tools, @axmol-cmdline @gradle
 # as stable as possible, match with agp,android-studio
-buildtools=35.0.0
+buildtools=36.0.0
 
 # The android studio, @hint
 # as latest as possible, but match with agp, build-tools
-androidstudio=2025.1.1+
+androidstudio=2026.1.1+
 
 # The android dependencies managed by @gradle
 appcompat=1.7.1
-media3=1.2.1
-annotation=1.9.1
-guava=33.5.0
+media3=1.8.1
+annotation=1.10.0
+guava=33.7.1
 
 # --- endregion
 
