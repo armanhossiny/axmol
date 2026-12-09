@@ -640,7 +640,7 @@ class NativeType(object):
             tpl = Template(tpl, searchList=[convert_opts])
             return str(tpl).rstrip()
 
-        return "#pragma warning NO CONVERSION FROM NATIVE FOR " + self.name
+        return '#pragma message("NO CONVERSION FROM NATIVE FOR ' + self.name + '")\n'
 
     def to_native(self, convert_opts):
         assert('generator' in convert_opts)
@@ -669,7 +669,7 @@ class NativeType(object):
             tpl = NativeType.dict_get_value_re(to_native_dict, keys)
             tpl = Template(tpl, searchList=[convert_opts])
             return str(tpl).rstrip()
-        return "#pragma warning NO CONVERSION TO NATIVE FOR " + self.name + "\n" + convert_opts['level'] * "\t" +  "ok = false"
+        return '#pragma message("NO CONVERSION TO NATIVE FOR ' + self.name + '")\n' + convert_opts['level'] * "\t" + "ok = false"
 
     def to_string(self, generator):
 
@@ -1214,7 +1214,8 @@ class NativeClass(object):
                 self.public_fields.append(NativeField(cursor))
         elif cursor.kind == cindex.CursorKind.CXX_ACCESS_SPEC_DECL:
             self._current_visibility = cursor.access_specifier
-        elif cursor.kind == cindex.CursorKind.CXX_METHOD and get_availability(cursor) != AvailabilityKind.DEPRECATED:
+        elif (cursor.kind == cindex.CursorKind.CXX_METHOD and not cursor.is_deleted_method()
+              and get_availability(cursor) != AvailabilityKind.DEPRECATED):
             # skip if variadic
             if self._current_visibility == cindex.AccessSpecifier.PUBLIC and not cursor.type.is_function_variadic():
                 m = NativeFunction(cursor)
